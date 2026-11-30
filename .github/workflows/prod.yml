@@ -38,7 +38,11 @@ jobs:
     env:
       AWS_INSTANCE_SG_ID: ${{ vars.AWS_INSTANCE_SG_ID }}
       AWS_REGION: ${{ vars.AWS_REGION }}
-      AWS_ROLE_ARN: ${{ vars.AWS_ROLE_ARN }}
+      # Per-repo role (IAM-02, 2026-11-30). It trusts only this repo's Production
+      # environment and has no grants yet: the security group this job opens
+      # (vars.AWS_INSTANCE_SG_ID, the WordPress group) does not protect SSH_HOST
+      # any more, so the deploy needs a redesign before the role gets a grant.
+      AWS_ROLE_ARN: arn:aws:iam::175388598490:role/gh-gloria-mcp-prod-deploy
       SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
       SSH_HOST: ${{ vars.SSH_HOST }}
       SSH_PORT: ${{ vars.SSH_PORT }}
