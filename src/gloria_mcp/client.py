@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 import uuid
 
 import httpx
@@ -37,13 +38,16 @@ logger = logging.getLogger("gloria_mcp.client")
 _UUID_RE = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 )
-# Feed category codes are lowercase slugs such as "bitcoin" or "ai_agents".
+# Feed category codes are lowercase slugs such as "crypto" or "ai".
 _CATEGORY_RE = re.compile(r"^[a-z0-9][a-z0-9_]{0,63}$")
 # A comma-separated list of categories, for the /news filter.
 _MAX_CATEGORIES = 10
 # Recap timeframes look like "1h", "12h" or "24h".
 _TIMEFRAME_RE = re.compile(r"^[1-9][0-9]{0,2}h$")
 _MAX_KEYWORD_LEN = 200
+# How long the category list used by check_categories is reused.
+_CATEGORY_CODES_TTL_S = 600.0
+_CATEGORY_CODES_RETRY_S = 60.0
 
 
 class GloriaClientError(Exception):
@@ -133,6 +137,8 @@ class GloriaClient:
         self._token = token
         self._transport = transport  # injectable for tests
         self._http: httpx.AsyncClient | None = None
+        self._codes: set[str] = set()
+        self._codes_until = 0.0
 
     async def _client(self) -> httpx.AsyncClient:
         if self._http is None or self._http.is_closed:
@@ -222,6 +228,44 @@ class GloriaClient:
         if not isinstance(result, list):
             raise UpstreamError()
         return result
+
+    async def _category_codes(self) -> set[str]:
+        """Current category codes, reused for a few minutes. Empty when unknown."""
+        if time.monotonic() >= self._codes_until:
+            try:
+                rows = await self.get_categories()
+            except UpstreamError:
+                # Keep the last known list, if any, and do not retry on every call.
+                self._codes_until = time.monotonic() + _CATEGORY_CODES_RETRY_S
+                return self._codes
+            self._codes = {
+                row["code"]
+                for row in rows
+                if isinstance(row, dict)
+                and isinstance(row.get("code"), str)
+                and _CATEGORY_RE.fullmatch(row["code"])
+            }
+            self._codes_until = time.monotonic() + _CATEGORY_CODES_TTL_S
+        return self._codes
+
+    async def check_categories(self, categories: str) -> None:
+        """Raise InvalidInputError when none of the requested codes exists now.
+
+        ai-hub retires categories, and callers keep asking for them. Without
+        this they get an empty list, which reads as "no news". The live list
+        is the only source, so there is no second list of retired names here.
+        A list with at least one current code passes, and so does everything
+        when the live list cannot be read.
+        """
+        requested = validate_category_list(categories).split(",")
+        current = await self._category_codes()
+        if not current or any(code in current for code in requested):
+            return
+        names = ", ".join(f"'{code}'" for code in dict.fromkeys(requested))
+        raise InvalidInputError(
+            f"Not a current category: {names}. Current categories: "
+            f"{', '.join(sorted(current))}. For one coin or topic, use search_news."
+        )
 
     async def close(self):
         if self._http and not self._http.is_closed:

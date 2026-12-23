@@ -8,9 +8,9 @@ MCP server providing real-time curated crypto news from [Gloria AI](https://itsg
 | Tool | Description |
 |------|-------------|
 | `get_latest_news` | Latest curated crypto headlines with sentiment and categories |
-| `get_news_recap` | AI-generated summary for a category (hourly for crypto/macro) |
+| `get_news_recap` | AI-generated summary for a category, such as `crypto` or `ai` |
 | `search_news` | Search news by keyword |
-| `get_categories` | List all 18+ news categories |
+| `get_categories` | List the current news categories and their recap timeframes |
 | `get_news_item` | Get a specific news item by ID |
 
 ### Paid tier (x402)
