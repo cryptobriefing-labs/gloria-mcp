@@ -1,6 +1,6 @@
 """Response formatting helpers — strip paid fields, build payment instructions."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 X402_BASE = "https://api.itsgloria.ai"
 
@@ -21,6 +21,24 @@ FREE_NEWS_FIELDS = [
 def truncate_news(item: dict) -> dict:
     """Return only free-tier fields from a news item."""
     return {k: item[k] for k in FREE_NEWS_FIELDS if k in item}
+
+
+# Every category's recap is rebuilt at least once a day. An older one is left over
+# from a category that no longer gets recaps.
+MAX_RECAP_AGE = timedelta(hours=48)
+
+
+def stale_recap_date(item: dict, now: datetime | None = None) -> str | None:
+    """The date (YYYY-MM-DD) of a recap too old to serve as current, else None."""
+    try:
+        created = datetime.fromisoformat(str(item.get("created_at")).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    if (now or datetime.now(timezone.utc)) - created <= MAX_RECAP_AGE:
+        return None
+    return created.date().isoformat()
 
 
 def format_recap(item: dict) -> dict:
@@ -45,7 +63,7 @@ def enriched_news_payment_info() -> dict:
         "endpoint": f"{X402_BASE}/news",
         "method": "GET",
         "required_params": {
-            "feed_categories": "Category code (e.g. 'bitcoin', 'defi', 'ai')"
+            "feed_categories": "Category code (e.g. 'crypto', 'ai', 'tech')"
         },
         "optional_params": {
             "from_date": "YYYY-MM-DD",

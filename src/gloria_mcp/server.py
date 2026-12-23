@@ -13,6 +13,7 @@ from gloria_mcp.client import GloriaClient, GloriaClientError
 from gloria_mcp.models import (
     enriched_news_payment_info,
     format_recap,
+    stale_recap_date,
     ticker_summary_payment_info,
     truncate_news,
 )
@@ -23,11 +24,11 @@ mcp = FastMCP(
     "Gloria AI",
     instructions=(
         "Real-time curated crypto news from Gloria AI. "
-        "Covers 18 categories including Bitcoin, Ethereum, DeFi, AI, Solana, and more. "
+        "Covers crypto, AI, tech and politics. "
         "News is sourced from crypto Twitter, filtered by AI for relevance, "
         "and enriched with sentiment analysis and entity extraction. "
         "Use get_categories to discover available topics, then get_latest_news "
-        "or get_news_recap for data. Paid tools return x402 payment instructions."
+        "or get_news_recap for data. For one coin, use search_news. Paid tools return x402 payment instructions."
     ),
 )
 
@@ -83,17 +84,21 @@ async def get_latest_news(category: str | None = None, limit: int = 5) -> list[d
     """Get the latest curated crypto news headlines.
 
     Returns real-time news items with headline, sentiment, categories, and sources.
-    Use the category parameter to filter by topic (e.g. 'bitcoin', 'defi', 'ai').
+    Use the category parameter to filter by topic (e.g. 'crypto', 'ai', 'tech').
     Call get_categories first to see all available category codes.
+    For news about one coin, use search_news.
 
     Args:
-        category: Filter by category code (e.g. 'bitcoin', 'ethereum', 'defi', 'ai').
+        category: Filter by category code (e.g. 'crypto', 'ai', 'tech', 'politics').
                   Omit to get news across all categories.
         limit: Number of items to return (1-10, default 5).
     """
     if isinstance(limit, int) and not isinstance(limit, bool):
         limit = max(1, min(10, limit))
-    items = await _get_client().get_news(category=category, limit=limit)
+    client = _get_client()
+    if category:
+        await client.check_categories(category)
+    items = await client.get_news(category=category, limit=limit)
     return [truncate_news(item) for item in items]
 
 
@@ -107,13 +112,18 @@ async def get_news_recap(category: str, timeframe: str = "12h") -> dict:
 
     Args:
         category: Category code (required). Use get_categories to see options.
-                  Popular choices: 'crypto', 'bitcoin', 'ethereum', 'defi', 'ai', 'macro'.
-        timeframe: Time window for the recap. Use '1h' for crypto/macro (updated hourly),
-                   '8h' or '24h' for other categories. Default '12h'.
+                  Popular choices: 'crypto', 'ai', 'tech'.
+        timeframe: Time window for the recap: the category's recap_timeframe from
+                   get_categories. Default '12h'.
     """
-    result = await _get_client().get_recap(category=category, timeframe=timeframe)
+    client = _get_client()
+    await client.check_categories(category)
+    result = await client.get_recap(category=category, timeframe=timeframe)
     if result is None:
         return {"error": "No recap found for that category and timeframe."}
+    stale = stale_recap_date(result)
+    if stale:
+        return {"error": f"No current recap for that category. The last one is from {stale}."}
     return format_recap(result)
 
 
@@ -212,13 +222,12 @@ async def about() -> str:
         "2. Multi-topic filtering (single-event focus)\n"
         "3. Duplicate detection via embeddings + keyword matching\n"
         "4. Newsworthiness scoring by AI curator\n"
-        "5. Category classification across 18 topics\n"
+        "5. Category classification\n"
         "6. Sentiment analysis and entity extraction\n"
         "7. AI-generated headlines and context\n\n"
-        "Coverage: Bitcoin, Ethereum, DeFi, AI/ML, Solana, Base, Macro, "
-        "Ripple, RWA, Perps, Hyperliquid, and more.\n\n"
+        "Coverage: crypto, AI, tech and politics. Use get_categories for the current list.\n\n"
         "Update frequency: News items appear within ~2-3 minutes of the original tweet. "
-        "Recaps are generated hourly for crypto/macro, every 8-24h for other categories.\n\n"
+        "get_categories gives each category's recap timeframe.\n\n"
         "Free tier: Headlines, sentiment, categories, sources.\n"
         "Paid tier (x402): Full context, entity analysis, ticker summaries.\n\n"
         "Website: https://itsgloria.ai\n"
